@@ -24,6 +24,15 @@ with db() as con:
     con.execute("""CREATE TABLE IF NOT EXISTS comments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         post_id INTEGER, username TEXT, content TEXT)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS friend_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sender TEXT NOT NULL, receiver TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        UNIQUE(sender, receiver))""")
+    con.execute("""CREATE TABLE IF NOT EXISTS messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sender TEXT NOT NULL, receiver TEXT NOT NULL,
+        content TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
 
 PAGE = r"""
 <!doctype html>
@@ -148,7 +157,7 @@ hr{border:0;border-top:1px solid #eee;margin:15px 0}
   <a href="/feature/friends"><span>👥</span>Friends</a>
   <a href="/feature/videos"><span>🎬</span>Video</a>
   <a href="/feature/notifications"><span>🔔</span>Alerts</a>
-  <a href="/feature/messages"><span>💬</span>Messages</a>
+  <a href="/messages"><span>💬</span>Messages</a>
   <a href="/feature/profile"><span>👤</span>Profile</a>
 </nav>
 </body>
@@ -268,24 +277,160 @@ def login():
         return "Wrong username or password!", 401
     return render_template_string(PAGE, posts=[])
 
+FEATURE_PAGE = r"""
+<!doctype html><html lang="hi"><head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} - Mera Social</title>
+<style>
+body{font-family:Arial;background:#f0f2f5;margin:0;color:#1c1e21;padding:16px 12px 35px}
+.box{background:white;padding:18px;border-radius:14px;max-width:620px;margin:14px auto;box-shadow:0 1px 3px #0001}
+h2{color:#1877f2}input{width:100%;box-sizing:border-box;padding:13px;margin:7px 0;border:1px solid #ddd;border-radius:9px;font-size:16px}
+button{background:#1877f2;color:white;border:0;padding:11px 15px;border-radius:9px;font-weight:bold}
+a{color:#1877f2;text-decoration:none;font-weight:bold}
+.row{padding:12px 0;border-bottom:1px solid #eee}.muted{color:#65676b;font-size:13px}
+.msg{background:#e7f3ff;border-radius:12px;padding:10px;margin:8px 0;overflow-wrap:anywhere}
+</style></head><body>
+<div class="box"><a href="/">← Home</a><h2>{{ title }}</h2>
+{% if section == 'friends' %}
+  <form method="POST" action="/friend-request">
+    <input name="receiver" placeholder="Friend ka exact username" required>
+    <button>Friend Request Bhejein</button>
+  </form>
+  <h3>Pending Requests</h3>
+  {% for r in incoming %}
+    <div class="row"><b>{{ r['sender'] }}</b>
+    <form method="POST" action="/friend-accept" style="display:inline">
+      <input type="hidden" name="request_id" value="{{ r['id'] }}">
+      <button>Accept</button>
+    </form></div>
+  {% else %}<p class="muted">Koi nayi request nahi hai.</p>{% endfor %}
+  <h3>Aapke Friends</h3>
+  {% for f in friends %}<div class="row">👤 <b>{{ f }}</b> &nbsp; <a href="/messages?with={{ f|urlencode }}">Message</a></div>
+  {% else %}<p class="muted">Abhi friends nahi hain. Username se request bhejein.</p>{% endfor %}
+{% elif section == 'messages' %}
+  <form method="GET" action="/messages"><input name="with" placeholder="Friend ka username" value="{{ selected or '' }}" required><button>Chat Kholein</button></form>
+  {% if selected %}
+    <h3>{{ selected }} ke saath chat</h3>
+    {% for m in chat %}
+      <div class="msg"><b>{{ m['sender'] }}:</b> {{ m['content'] }}<div class="muted">{{ m['created_at'] }}</div></div>
+    {% else %}<p class="muted">Abhi koi message nahi.</p>{% endfor %}
+    <form method="POST" action="/message-send">
+      <input type="hidden" name="receiver" value="{{ selected }}">
+      <input name="content" placeholder="Message likhein..." required>
+      <button>Send</button>
+    </form>
+  {% endif %}
+{% elif section == 'notifications' %}
+  <h3>Friend Requests</h3>
+  {% for r in incoming %}<div class="row">👥 {{ r['sender'] }} ne aapko request bheji hai.</div>
+  {% else %}<p class="muted">Abhi koi notification nahi.</p>{% endfor %}
+{% elif section == 'profile' %}
+  <h3>👤 {{ user }}</h3><p class="muted">Aapka Mera Social profile</p>
+  <a href="/logout">Logout</a>
+{% elif section == 'videos' %}
+  <p>Video section ka upload/play feature agle update mein add karenge.</p>
+{% endif %}
+</div></body></html>
+"""
+
+def require_login():
+    return session.get("user")
+
 @app.route("/feature/<name>")
 def feature(name):
-    if not session.get("user"):
+    user = require_login()
+    if not user:
         return redirect("/login")
-    labels = {"friends":"Friends", "videos":"Videos", "notifications":"Notifications",
-              "messages":"Messages", "profile":"Profile"}
-    title = labels.get(name)
-    if not title:
+    allowed = {"friends":"Friends", "videos":"Videos", "notifications":"Notifications",
+               "messages":"Messages", "profile":"Profile"}
+    if name not in allowed:
         return redirect("/")
-    return render_template_string("""
-    <!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>body{font-family:Arial;background:#f0f2f5;margin:0;padding:20px}
-    .box{background:white;padding:22px;border-radius:14px;max-width:560px;margin:30px auto}
-    a{color:#1877f2;text-decoration:none;font-weight:bold}</style></head>
-    <body><div class="box"><h2>{{ title }}</h2>
-    <p>Ye feature abhi taiyar nahi hai. Isko agle update mein functional banayenge.</p>
-    <a href="/">← Home Feed par wapas</a></div></body></html>
-    """, title=title)
+    incoming = []
+    friends = []
+    if name in ("friends", "notifications"):
+        with db() as con:
+            incoming = con.execute(
+                "SELECT id, sender FROM friend_requests WHERE receiver=? AND status='pending' ORDER BY id DESC",
+                (user,)).fetchall()
+    if name == "friends":
+        with db() as con:
+            rows = con.execute(
+                """SELECT sender, receiver FROM friend_requests
+                   WHERE status='accepted' AND (sender=? OR receiver=?)""",
+                (user, user)).fetchall()
+        friends = [r["receiver"] if r["sender"] == user else r["sender"] for r in rows]
+    return render_template_string(FEATURE_PAGE, title=allowed[name], section=name,
+                                  incoming=incoming, friends=friends, user=user,
+                                  selected=None, chat=[])
+
+@app.route("/friend-request", methods=["POST"])
+def friend_request():
+    user = require_login()
+    if not user:
+        return redirect("/login")
+    receiver = request.form.get("receiver", "").strip()
+    if receiver and receiver != user:
+        with db() as con:
+            exists = con.execute("SELECT 1 FROM users WHERE username=?", (receiver,)).fetchone()
+            if exists:
+                # If the other person already requested you, accept that request.
+                reverse = con.execute(
+                    "SELECT id FROM friend_requests WHERE sender=? AND receiver=? AND status='pending'",
+                    (receiver, user)).fetchone()
+                if reverse:
+                    con.execute("UPDATE friend_requests SET status='accepted' WHERE id=?", (reverse["id"],))
+                else:
+                    con.execute(
+                        "INSERT OR IGNORE INTO friend_requests(sender,receiver,status) VALUES(?,?,'pending')",
+                        (user, receiver))
+    return redirect("/feature/friends")
+
+@app.route("/friend-accept", methods=["POST"])
+def friend_accept():
+    user = require_login()
+    if not user:
+        return redirect("/login")
+    request_id = request.form.get("request_id", "")
+    with db() as con:
+        con.execute(
+            "UPDATE friend_requests SET status='accepted' WHERE id=? AND receiver=? AND status='pending'",
+            (request_id, user))
+    return redirect("/feature/friends")
+
+@app.route("/messages")
+def messages():
+    user = require_login()
+    if not user:
+        return redirect("/login")
+    selected = request.args.get("with", "").strip()
+    chat = []
+    if selected:
+        with db() as con:
+            valid = con.execute("SELECT 1 FROM users WHERE username=?", (selected,)).fetchone()
+            if valid:
+                chat = con.execute(
+                    """SELECT sender, receiver, content, created_at FROM messages
+                       WHERE (sender=? AND receiver=?) OR (sender=? AND receiver=?)
+                       ORDER BY id""", (user, selected, selected, user)).fetchall()
+            else:
+                selected = ""
+    return render_template_string(FEATURE_PAGE, title="Messages", section="messages",
+                                  incoming=[], friends=[], user=user, selected=selected, chat=chat)
+
+@app.route("/message-send", methods=["POST"])
+def message_send():
+    user = require_login()
+    if not user:
+        return redirect("/login")
+    receiver = request.form.get("receiver", "").strip()
+    content = request.form.get("content", "").strip()
+    if receiver and content and receiver != user:
+        with db() as con:
+            exists = con.execute("SELECT 1 FROM users WHERE username=?", (receiver,)).fetchone()
+            if exists:
+                con.execute("INSERT INTO messages(sender,receiver,content) VALUES(?,?,?)",
+                            (user, receiver, content))
+    return redirect("/messages?with=" + receiver)
 
 @app.route("/logout")
 def logout():
