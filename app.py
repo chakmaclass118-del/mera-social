@@ -1,9 +1,14 @@
-from flask import Flask, request, redirect, session, render_template_string
+from flask import Flask, request, redirect, session, render_template_string, send_from_directory
+from werkzeug.utils import secure_filename
 import sqlite3, os
 from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret-key")
+UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), "uploads")
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mov"}
+app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024
 
 def db():
     con = sqlite3.connect("social.db")
@@ -17,6 +22,9 @@ with db() as con:
     con.execute("""CREATE TABLE IF NOT EXISTS posts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT, content TEXT)""")
+    post_columns = [row[1] for row in con.execute("PRAGMA table_info(posts)").fetchall()]
+    if "media" not in post_columns:
+        con.execute("ALTER TABLE posts ADD COLUMN media TEXT")
     con.execute("""CREATE TABLE IF NOT EXISTS likes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         post_id INTEGER, username TEXT,
@@ -53,7 +61,9 @@ body{margin:0;background:var(--bg);font-family:Arial,sans-serif;color:var(--ink)
 h2,h3,h4,p{margin-top:0}
 h2{font-size:20px}
 input,textarea{width:100%;padding:13px;margin:7px 0;border:1px solid #ddd;border-radius:10px;font-size:16px}
+input[type=file]{background:#f7f8fa}
 textarea{min-height:76px;resize:vertical}
+.post-media{width:100%;max-height:440px;object-fit:contain;border-radius:10px;margin-top:10px;background:#f0f2f5}
 button,.btn{background:var(--blue);color:#fff;padding:11px 16px;border:0;border-radius:9px;font-weight:bold;font-size:14px;text-decoration:none;display:inline-block}
 button.secondary{background:#e7f3ff;color:var(--blue)}
 .post-head{display:flex;align-items:center;gap:9px;margin-bottom:12px}
@@ -112,8 +122,10 @@ hr{border:0;border-top:1px solid #eee;margin:15px 0}
   </section>
   <section class="card">
     <h3>What's on your mind?</h3>
-    <form method="POST" action="/post">
-      <textarea name="content" placeholder="Apni baat likhiye..." required></textarea>
+    <form method="POST" action="/post" enctype="multipart/form-data">
+      <textarea name="content" placeholder="Apni baat likhiye..."></textarea>
+      <input type="file" name="media" accept="image/*,video/mp4,video/webm,video/quicktime">
+      <div class="muted">Photo ya video bhi jod sakte hain (100 MB tak).</div>
       <button type="submit">＋ Share Post</button>
     </form>
   </section>
@@ -125,6 +137,13 @@ hr{border:0;border-top:1px solid #eee;margin:15px 0}
       <div><div class="username">{{ p.username }}</div><div class="muted">Mera Social · Public</div></div>
     </div>
     <div class="post-text">{{ p.content }}</div>
+    {% if p.media %}
+      {% if p.media.lower().endswith(('.mp4','.webm','.mov')) %}
+        <video class="post-media" controls playsinline src="/uploads/{{ p.media }}"></video>
+      {% else %}
+        <img class="post-media" src="/uploads/{{ p.media }}" alt="Post photo">
+      {% endif %}
+    {% endif %}
     <div class="actions">
       <form method="POST" action="/like">
         <input type="hidden" name="post_id" value="{{ p.id }}">
@@ -180,6 +199,7 @@ def load_posts(current_user):
                 "SELECT username, content FROM comments WHERE post_id=? ORDER BY id", (pid,)
             ).fetchall()
             posts.append({"id": pid, "username": row["username"], "content": row["content"],
+                          "media": row["media"] if "media" in row.keys() else None,
                           "likes": likes, "liked": bool(liked), "comments": comments})
     return posts
 
@@ -195,10 +215,24 @@ def post():
     if not session.get("user"):
         return redirect("/login")
     content = request.form.get("content", "").strip()
-    if content:
+    uploaded = request.files.get("media")
+    media_name = None
+    if uploaded and uploaded.filename:
+        safe_name = secure_filename(uploaded.filename)
+        ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+        if ext not in ALLOWED_EXTENSIONS:
+            return "Is file type ki permission nahi hai. JPG, PNG, GIF, WEBP, MP4, WEBM ya MOV upload karein.", 400
+        media_name = secure_filename(f"{session['user']}_{os.urandom(8).hex()}_{safe_name}")
+        uploaded.save(os.path.join(UPLOAD_FOLDER, media_name))
+    if content or media_name:
         with db() as con:
-            con.execute("INSERT INTO posts (username,content) VALUES (?,?)", (session["user"], content))
+            con.execute("INSERT INTO posts (username,content,media) VALUES (?,?,?)",
+                        (session["user"], content, media_name))
     return redirect("/")
+
+@app.route("/uploads/<path:filename>")
+def uploaded_file(filename):
+    return send_from_directory(UPLOAD_FOLDER, filename)
 
 @app.route("/like", methods=["POST"])
 def like():
