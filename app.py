@@ -41,6 +41,9 @@ with db() as con:
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         sender TEXT NOT NULL, receiver TEXT NOT NULL,
         content TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
+    con.execute("""CREATE TABLE IF NOT EXISTS stories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
+        media TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP)""")
 
 PAGE = r"""
 <!doctype html>
@@ -101,7 +104,7 @@ hr{border:0;border-top:1px solid #eee;margin:15px 0}
 <body>
 <header class="top">
   <div class="logo">Mera Social</div>
-  <div class="search">🔎 &nbsp; Doston ko dhoondhein</div>
+  <form class="search" action="/search" method="GET"><input name="q" placeholder="🔎 Doston ko dhoondhein" style="margin:0;padding:0;border:0;background:transparent"></form>
 </header>
 <main class="wrap">
 {% if not session.get('user') %}
@@ -130,12 +133,14 @@ hr{border:0;border-top:1px solid #eee;margin:15px 0}
   </section>
   <section class="card">
     <h3>Stories</h3>
+    <form method="POST" action="/story" enctype="multipart/form-data" style="margin-bottom:12px">
+      <input type="file" name="story_media" accept="image/*,video/mp4,video/webm,video/quicktime" required>
+      <button type="submit">＋ Add Story (24 ghante)</button>
+    </form>
     <div class="stories">
-      <div class="story">＋ Add Story</div>
-      <div class="story">🌟 Mera Social</div>
-      <div class="story">😊 Friends</div>
+      {% for st in stories %}<a class="story" href="/uploads/{{ st['media'] }}" style="text-decoration:none;color:white">{{ st['username'] }}</a>
+      {% else %}<div class="story">Abhi story nahi</div>{% endfor %}
     </div>
-    <p class="muted" style="margin:10px 0 0">Stories abhi sirf design preview hain.</p>
   </section>
   <section class="card">
     <h3>What's on your mind?</h3>
@@ -225,7 +230,9 @@ def home():
     user = session.get("user")
     if not user:
         return redirect("/login")
-    return render_template_string(PAGE, posts=load_posts(user))
+    with db() as con:
+        stories = con.execute("SELECT id,username,media,created_at FROM stories WHERE datetime(created_at,'+1 day') > CURRENT_TIMESTAMP ORDER BY id DESC").fetchall()
+    return render_template_string(PAGE, posts=load_posts(user), stories=stories)
 
 @app.route("/post", methods=["POST"])
 def post():
@@ -326,7 +333,7 @@ def login():
             session["user"] = username
             return redirect("/")
         return "Wrong username or password!", 401
-    return render_template_string(PAGE, posts=[])
+    return render_template_string(PAGE, posts=[], stories=[])
 
 FEATURE_PAGE = r"""
 <!doctype html><html lang="hi"><head>
@@ -378,8 +385,13 @@ a{color:#1877f2;text-decoration:none;font-weight:bold}
 {% elif section == 'profile' %}
   <h3>👤 {{ user }}</h3><p class="muted">Aapka Mera Social profile</p>
   <a href="/logout">Logout</a>
+{% elif section == 'search' %}
+  <form action="/search" method="GET"><input name="q" value="{{ query }}" placeholder="Username search karein"><button>Search</button></form>
+  {% for f in found %}<div class="row"><b>{{ f['username'] }}</b><form method="POST" action="/friend-request"><input type="hidden" name="receiver" value="{{ f['username'] }}"><button>＋ Add Friend</button></form></div>
+  {% else %}<p class="muted">Koi user nahi mila.</p>{% endfor %}
 {% elif section == 'videos' %}
-  <p>Video section ka upload/play feature agle update mein add karenge.</p>
+  {% for v in videos %}<div class="row"><b>{{ v['username'] }}</b><video controls playsinline style="width:100%;max-height:420px" src="/uploads/{{ v['media'] }}"></video><p>{{ v['content'] }}</p></div>
+  {% else %}<p class="muted">Abhi video post nahi hai. Home par video upload karein.</p>{% endfor %}
 {% endif %}
 </div></body></html>
 """
@@ -398,6 +410,10 @@ def feature(name):
         return redirect("/")
     incoming = []
     friends = []
+    videos = []
+    if name == "videos":
+        with db() as con:
+            videos = con.execute("SELECT username,content,media FROM posts WHERE media IS NOT NULL AND (lower(media) LIKE '%.mp4' OR lower(media) LIKE '%.webm' OR lower(media) LIKE '%.mov') ORDER BY id DESC").fetchall()
     if name in ("friends", "notifications"):
         with db() as con:
             incoming = con.execute(
@@ -412,7 +428,7 @@ def feature(name):
         friends = [r["receiver"] if r["sender"] == user else r["sender"] for r in rows]
     return render_template_string(FEATURE_PAGE, title=allowed[name], section=name,
                                   incoming=incoming, friends=friends, user=user,
-                                  selected=None, chat=[])
+                                  selected=None, chat=[], videos=videos)
 
 @app.route("/friend-request", methods=["POST"])
 def friend_request():
@@ -466,7 +482,7 @@ def messages():
             else:
                 selected = ""
     return render_template_string(FEATURE_PAGE, title="Messages", section="messages",
-                                  incoming=[], friends=[], user=user, selected=selected, chat=chat)
+                                  incoming=[], friends=[], user=user, selected=selected, chat=chat, videos=[])
 
 @app.route("/message-send", methods=["POST"])
 def message_send():
@@ -482,6 +498,33 @@ def message_send():
                 con.execute("INSERT INTO messages(sender,receiver,content) VALUES(?,?,?)",
                             (user, receiver, content))
     return redirect("/messages?with=" + receiver)
+
+@app.route("/story", methods=["POST"])
+def add_story():
+    user = require_login()
+    if not user:
+        return redirect("/login")
+    uploaded = request.files.get("story_media")
+    if uploaded and uploaded.filename:
+        safe_name = secure_filename(uploaded.filename)
+        ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+        if ext not in ALLOWED_EXTENSIONS:
+            return "JPG, PNG, GIF, WEBP, MP4, WEBM ya MOV file upload karein.", 400
+        filename = secure_filename(f"story_{user}_{os.urandom(8).hex()}_{safe_name}")
+        uploaded.save(os.path.join(UPLOAD_FOLDER, filename))
+        with db() as con:
+            con.execute("INSERT INTO stories(username,media) VALUES(?,?)", (user, filename))
+    return redirect("/")
+
+@app.route("/search")
+def search_users():
+    user = require_login()
+    if not user:
+        return redirect("/login")
+    q = request.args.get("q", "").strip()
+    with db() as con:
+        found = con.execute("SELECT username FROM users WHERE username LIKE ? AND username<>? ORDER BY username LIMIT 30", (f"%{q}%", user)).fetchall() if q else []
+    return render_template_string(FEATURE_PAGE, title="Search Friends", section="search", incoming=[], friends=[], user=user, selected=None, chat=[], videos=[], found=found, query=q)
 
 @app.route("/logout")
 def logout():
