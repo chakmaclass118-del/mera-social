@@ -37,7 +37,15 @@ input,textarea{box-sizing:border-box;width:100%;padding:13px;margin:8px 0;border
 button{background:#ffcc00;padding:12px 18px;border:0;border-radius:10px;font-weight:bold;font-size:15px}
 a{color:#333}
 .comment{background:#f2f2f2;padding:9px;margin:7px 0;border-radius:8px}
-</style>
+
+body{padding-bottom:85px}
+.bottom-nav{position:fixed;bottom:0;left:0;right:0;background:white;
+display:flex;justify-content:space-around;align-items:center;
+padding:10px 2px;box-shadow:0 -2px 10px #0002;z-index:999}
+.bottom-nav a{text-decoration:none;color:#555;text-align:center;
+font-size:12px;display:flex;flex-direction:column;align-items:center;gap:3px}
+.bottom-nav span{font-size:23px}
+\n</style>
 </head>
 <body>
 <header>💛 Mera Social</header>
@@ -102,7 +110,16 @@ a{color:#333}
 {% endfor %}
 {% endif %}
 </main>
-</body>
+
+<nav class="bottom-nav">
+<a href="/"><span>🏠</span>Home</a>
+<a href="#friends"><span>👥</span>Friends</a>
+<a href="#videos"><span>🎬</span>Video</a>
+<a href="#notifications"><span>🔔</span>Alerts</a>
+<a href="#messages"><span>💬</span>Messages</a>
+<a href="#profile"><span>👤</span>Profile</a>
+</nav>
+\n</body>
 </html>
 """
 
