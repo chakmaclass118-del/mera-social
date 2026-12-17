@@ -52,12 +52,27 @@ PAGE = r"""
 <style>
 :root{--blue:#1877f2;--bg:#f0f2f5;--ink:#1c1e21;--muted:#65676b}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);font-family:Arial,sans-serif;color:var(--ink);padding-bottom:78px}
-.top{height:60px;background:#fff;display:flex;align-items:center;gap:12px;padding:0 14px;position:sticky;top:0;z-index:5;box-shadow:0 1px 4px #0001}
-.logo{font-size:23px;font-weight:800;color:var(--blue);white-space:nowrap}
-.search{background:var(--bg);border-radius:22px;padding:10px 14px;flex:1;min-width:0;color:var(--muted)}
-.wrap{max-width:650px;margin:14px auto;padding:0 10px}
-.card,.post{background:#fff;border-radius:12px;padding:15px;margin-bottom:12px;box-shadow:0 1px 2px #0001}
+body{margin:0;background:#f0f2f5;font-family:Arial,sans-serif;color:#1c1e21;padding-bottom:82px}
+.top{height:62px;background:#fff;display:flex;align-items:center;gap:12px;padding:0 14px;position:sticky;top:0;z-index:5;box-shadow:0 1px 5px #0002}
+.logo{font-size:25px;font-weight:900;letter-spacing:-1px;color:#0866ff;white-space:nowrap}
+.search{background:#f0f2f5;border-radius:24px;padding:11px 15px;flex:1;min-width:0;color:#65676b;font-size:14px}
+.wrap{max-width:680px;margin:14px auto;padding:0 10px}
+.card,.post{background:#fff;border-radius:14px;padding:16px;margin-bottom:13px;box-shadow:0 1px 3px #00000012}
+.card h2{font-size:20px;letter-spacing:-.3px}
+.card h3{font-size:17px}
+.post{padding:15px 16px}
+.stories{padding-bottom:3px}
+.story{min-width:105px;height:145px;border-radius:14px;background:linear-gradient(155deg,#0866ff,#8bbcff);box-shadow:0 2px 6px #0002}
+.post-media{display:block;max-height:520px;object-fit:cover}
+button,.btn{background:#0866ff;color:#fff;padding:11px 17px;border:0;border-radius:8px;font-weight:700;font-size:14px;text-decoration:none;display:inline-block;cursor:pointer}
+button.secondary{background:#e7f3ff;color:#0866ff}
+.actions{display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #e4e6eb;padding-top:12px;margin-top:13px}
+.bottom{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;justify-content:space-around;padding:9px 2px calc(9px + env(safe-area-inset-bottom));box-shadow:0 -2px 12px #0002;z-index:10;border-top:1px solid #e4e6eb}
+.bottom a{color:#65676b;text-decoration:none;text-align:center;font-size:10px;display:flex;flex-direction:column;gap:4px;align-items:center;min-width:48px;font-weight:600}
+.bottom span{font-size:22px}
+.bottom a.active{color:#0866ff;font-weight:800}
+.avatar{width:42px;height:42px;border-radius:50%;background:#e7f3ff;color:#0866ff;display:grid;place-items:center;font-weight:800;border:1px solid #dbeafe}
+@media(min-width:700px){.wrap{margin-top:22px}.top{padding:0 max(14px,calc((100% - 680px)/2))}}
 h2,h3,h4,p{margin-top:0}
 h2{font-size:20px}
 input,textarea{width:100%;padding:13px;margin:7px 0;border:1px solid #ddd;border-radius:10px;font-size:16px}
@@ -108,8 +123,10 @@ hr{border:0;border-top:1px solid #eee;margin:15px 0}
   </section>
 {% else %}
   <section class="card">
-    <h2>Namaste, {{ session['user'] }}! 👋</h2>
-    <div class="muted">Aaj kya naya hai?</div>
+    <div class="post-head">
+      <div class="avatar">{{ session['user'][:1]|upper }}</div>
+      <div><h2 style="margin:0 0 4px">Namaste, {{ session['user'] }}! 👋</h2><div class="muted">Mera Social par aapka swagat hai</div></div>
+    </div>
   </section>
   <section class="card">
     <h3>Stories</h3>
