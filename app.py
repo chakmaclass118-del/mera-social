@@ -400,6 +400,9 @@ def otp_send():
     result, error = fast2sms_post("/dev/otp/send", {"mobile": phone, "otp_id": otp_id, "otp_expiry": 5, "otp_length": 6})
     if error:
         return error, 502
+    if not isinstance(result, dict) or result.get("return") is not True:
+        message = result.get("message", "OTP bhejne mein dikkat hui.") if isinstance(result, dict) else "Fast2SMS ne OTP request accept nahi ki."
+        return message, 502
     session["otp_phone"] = phone
     return "OTP bhejne ki request Fast2SMS ko mil gayi. SMS aane par OTP box mein dalein aur Verify OTP dabayein. <a href='/login'>Wapas Login</a>"
 
@@ -415,6 +418,9 @@ def otp_login():
     result, error = fast2sms_post("/dev/otp/verify", {"mobile": phone, "otp": otp})
     if error:
         return error, 401
+    if not isinstance(result, dict) or result.get("return") is not True:
+        message = result.get("message", "OTP galat hai ya expire ho gaya hai.") if isinstance(result, dict) else "OTP verify nahi hua."
+        return message, 401
     with db() as con:
         user = con.execute("SELECT username FROM users WHERE phone=?", (phone,)).fetchone()
     if not user:
