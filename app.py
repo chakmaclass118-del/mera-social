@@ -1,6 +1,6 @@
 from flask import Flask, request, redirect, session, render_template_string, send_from_directory
 from werkzeug.utils import secure_filename
-import sqlite3, os
+import sqlite3, os, json, urllib.request, urllib.error
 from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__)
@@ -19,6 +19,10 @@ with db() as con:
     con.execute("""CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT UNIQUE, password TEXT)""")
+    user_columns = [row[1] for row in con.execute("PRAGMA table_info(users)").fetchall()]
+    if "phone" not in user_columns:
+        con.execute("ALTER TABLE users ADD COLUMN phone TEXT")
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL")
     con.execute("""CREATE TABLE IF NOT EXISTS posts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT, content TEXT)""")
@@ -111,15 +115,35 @@ hr{border:0;border-top:1px solid #eee;margin:15px 0}
   <section class="card">
     <h2>👋 Mera Social mein swagat hai</h2>
     <p class="muted">Login karke apne doston se judiye.</p>
+    <h3>Phone Number + Password Login</h3>
     <form action="/login" method="POST">
-      <input name="username" placeholder="Username" required>
+      <input name="phone" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" placeholder="10 digit mobile number" required>
       <input name="password" type="password" placeholder="Password" required>
       <button type="submit">Login</button>
+    </form>
+    <hr>
+    <h3>Phone Number + OTP Login</h3>
+    <form action="/otp-send" method="POST">
+      <input name="phone" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" placeholder="10 digit mobile number" required>
+      <button type="submit">Send OTP</button>
+    </form>
+    <form action="/otp-login" method="POST">
+      <input name="phone" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" placeholder="Same mobile number" required>
+      <input name="otp" inputmode="numeric" maxlength="10" placeholder="Enter OTP" required>
+      <button type="submit">Verify OTP & Login</button>
+    </form>
+    <hr>
+    <h3>Purane account ke liye Username + Password</h3>
+    <form action="/login" method="POST">
+      <input name="username" placeholder="Purana Username">
+      <input name="password" type="password" placeholder="Password">
+      <button type="submit">Old Account Login</button>
     </form>
     <hr>
     <h3>Naya account banayein</h3>
     <form action="/signup" method="POST">
       <input name="username" placeholder="Choose Username" required>
+      <input name="phone" inputmode="numeric" maxlength="10" pattern="[0-9]{10}" placeholder="10 digit mobile number" required>
       <input name="password" type="password" placeholder="Choose Password (min 6)" required>
       <button type="submit">Sign Up</button>
     </form>
@@ -299,41 +323,105 @@ def delete():
 @app.route("/signup", methods=["POST"])
 def signup():
     username = request.form.get("username", "").strip()
+    phone = request.form.get("phone", "").strip()
     password = request.form.get("password", "")
-    if len(username) < 3 or len(password) < 6:
-        return "Username kam se kam 3 aur password 6 characters ka hona chahiye.", 400
+    if len(username) < 3 or len(password) < 6 or not (phone.isdigit() and len(phone) == 10):
+        return "Username 3+ characters, password 6+ characters aur 10 digit phone number zaroori hai.", 400
     try:
         with db() as con:
-            con.execute("INSERT INTO users (username,password) VALUES (?,?)",
-                        (username, generate_password_hash(password)))
+            con.execute("INSERT INTO users (username,password,phone) VALUES (?,?,?)",
+                        (username, generate_password_hash(password), phone))
         return redirect("/login")
     except sqlite3.IntegrityError:
-        return "Username already exists!", 409
+        return "Username ya phone number pehle se registered hai.", 409
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "POST":
+        phone = request.form.get("phone", "").strip()
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         with db() as con:
-            user = con.execute("SELECT password FROM users WHERE username=?", (username,)).fetchone()
+            if phone:
+                user = con.execute("SELECT username,password FROM users WHERE phone=?", (phone,)).fetchone()
+            else:
+                user = con.execute("SELECT username,password FROM users WHERE username=?", (username,)).fetchone()
         valid = False
         if user:
             try:
                 valid = check_password_hash(user["password"], password)
             except (ValueError, TypeError):
                 valid = False
-            # Support accounts created by an older version that stored plain passwords.
             if not valid and user["password"] == password:
                 valid = True
                 with db() as con:
                     con.execute("UPDATE users SET password=? WHERE username=?",
-                                (generate_password_hash(password), username))
+                                (generate_password_hash(password), user["username"]))
         if valid:
-            session["user"] = username
+            session["user"] = user["username"]
             return redirect("/")
-        return "Wrong username or password!", 401
+        return "Phone number/username ya password galat hai. Naya account banane ke liye Sign Up karein.", 401
     return render_template_string(PAGE, posts=[], stories=[])
+
+
+def fast2sms_post(endpoint, payload):
+    api_key = os.environ.get("FAST2SMS_API_KEY", "").strip()
+    if not api_key:
+        return None, "Fast2SMS API key abhi Render Environment mein set nahi hai."
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        "https://www.fast2sms.com" + endpoint, data=data, method="POST",
+        headers={"Authorization": api_key, "accept": "application/json",
+                 "content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as response:
+            result = json.loads(response.read().decode("utf-8"))
+            return result, None
+    except urllib.error.HTTPError as e:
+        try: detail = e.read().decode("utf-8")
+        except Exception: detail = str(e)
+        return None, "Fast2SMS error: " + detail[:350]
+    except Exception as e:
+        return None, "OTP service se connection nahi hua: " + str(e)[:200]
+
+
+@app.route("/otp-send", methods=["POST"])
+def otp_send():
+    phone = request.form.get("phone", "").strip()
+    if not (phone.isdigit() and len(phone) == 10):
+        return "Sahi 10 digit mobile number dalein.", 400
+    with db() as con:
+        exists = con.execute("SELECT username FROM users WHERE phone=?", (phone,)).fetchone()
+    if not exists:
+        return "Is phone number ka Mera Social account nahi mila. Pehle Sign Up karein.", 404
+    otp_id = os.environ.get("FAST2SMS_OTP_ID", "").strip()
+    if not otp_id:
+        return "Fast2SMS OTP Template ID abhi Render Environment mein set nahi hai.", 503
+    result, error = fast2sms_post("/dev/otp/send", {"mobile": phone, "otp_id": otp_id, "otp_expiry": 5, "otp_length": 6})
+    if error:
+        return error, 502
+    session["otp_phone"] = phone
+    return "OTP bhejne ki request Fast2SMS ko mil gayi. SMS aane par OTP box mein dalein aur Verify OTP dabayein. <a href='/login'>Wapas Login</a>"
+
+
+@app.route("/otp-login", methods=["POST"])
+def otp_login():
+    phone = request.form.get("phone", "").strip()
+    otp = request.form.get("otp", "").strip()
+    if not (phone.isdigit() and len(phone) == 10 and otp.isdigit() and 4 <= len(otp) <= 10):
+        return "Phone number aur OTP sahi dalein.", 400
+    if session.get("otp_phone") != phone:
+        return "Pehle isi phone number par OTP bhejein.", 400
+    result, error = fast2sms_post("/dev/otp/verify", {"mobile": phone, "otp": otp})
+    if error:
+        return error, 401
+    with db() as con:
+        user = con.execute("SELECT username FROM users WHERE phone=?", (phone,)).fetchone()
+    if not user:
+        return "Is phone number ka account nahi mila. Pehle Sign Up karein.", 404
+    session.pop("otp_phone", None)
+    session["user"] = user["username"]
+    return redirect("/")
 
 FEATURE_PAGE = r"""
 <!doctype html><html lang="hi"><head>
