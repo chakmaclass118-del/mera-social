@@ -22,6 +22,12 @@ with db() as con:
     user_columns = [row[1] for row in con.execute("PRAGMA table_info(users)").fetchall()]
     if "phone" not in user_columns:
         con.execute("ALTER TABLE users ADD COLUMN phone TEXT")
+    if "profile_photo" not in user_columns:
+        con.execute("ALTER TABLE users ADD COLUMN profile_photo TEXT")
+    if "date_of_birth" not in user_columns:
+        con.execute("ALTER TABLE users ADD COLUMN date_of_birth TEXT")
+    if "gender" not in user_columns:
+        con.execute("ALTER TABLE users ADD COLUMN gender TEXT")
     con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone IS NOT NULL")
     con.execute("""CREATE TABLE IF NOT EXISTS posts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -471,7 +477,29 @@ a{color:#1877f2;text-decoration:none;font-weight:bold}
   {% for r in incoming %}<div class="row">👥 {{ r['sender'] }} ne aapko request bheji hai.</div>
   {% else %}<p class="muted">Abhi koi notification nahi.</p>{% endfor %}
 {% elif section == 'profile' %}
-  <h3>👤 {{ user }}</h3><p class="muted">Aapka Mera Social profile</p>
+  <div style="display:flex;align-items:center;gap:15px;margin:18px 0">
+    {% if profile.get('profile_photo') %}
+      <img src="/uploads/{{ profile['profile_photo'] }}" alt="Profile photo" style="width:104px;height:104px;border-radius:50%;object-fit:cover;border:3px solid #1877f2">
+    {% else %}
+      <div style="width:104px;height:104px;border-radius:50%;background:#e7f3ff;color:#1877f2;display:grid;place-items:center;font-size:42px">👤</div>
+    {% endif %}
+    <div><h3 style="margin:0 0 7px">{{ user }}</h3><p class="muted" style="margin:0">Mera Social Profile</p></div>
+  </div>
+  <form method="POST" action="/profile-update" enctype="multipart/form-data">
+    <label><b>Profile Photo</b></label>
+    <input type="file" name="profile_photo" accept="image/png,image/jpeg,image/gif,image/webp">
+    <label><b>Date of Birth</b></label>
+    <input type="date" name="date_of_birth" value="{{ profile.get('date_of_birth') or '' }}" required>
+    <label><b>Gender</b></label>
+    <select name="gender" required style="width:100%;box-sizing:border-box;padding:13px;margin:7px 0;border:1px solid #ddd;border-radius:9px;font-size:16px">
+      <option value="" {% if not profile.get('gender') %}selected{% endif %}>Gender chunein</option>
+      <option value="Male" {% if profile.get('gender') == 'Male' %}selected{% endif %}>Male</option>
+      <option value="Female" {% if profile.get('gender') == 'Female' %}selected{% endif %}>Female</option>
+    </select>
+    <button type="submit">Save Profile</button>
+  </form>
+  {% if profile.get('date_of_birth') %}<p class="muted">Date of Birth: {{ profile['date_of_birth'] }}</p>{% endif %}
+  {% if profile.get('gender') %}<p class="muted">Gender: {{ profile['gender'] }}</p>{% endif %}
   <a href="/logout">Logout</a>
 {% elif section == 'search' %}
   <form action="/search" method="GET"><input name="q" value="{{ query }}" placeholder="Username search karein"><button>Search</button></form>
@@ -514,9 +542,40 @@ def feature(name):
                    WHERE status='accepted' AND (sender=? OR receiver=?)""",
                 (user, user)).fetchall()
         friends = [r["receiver"] if r["sender"] == user else r["sender"] for r in rows]
+    profile = {}
+    if name == "profile":
+        with db() as con:
+            row = con.execute("SELECT profile_photo,date_of_birth,gender FROM users WHERE username=?", (user,)).fetchone()
+            profile = dict(row) if row else {}
     return render_template_string(FEATURE_PAGE, title=allowed[name], section=name,
-                                  incoming=incoming, friends=friends, user=user,
+                                  incoming=incoming, friends=friends, user=user, profile=profile,
                                   selected=None, chat=[], videos=videos)
+
+
+@app.route("/profile-update", methods=["POST"])
+def profile_update():
+    user = require_login()
+    if not user:
+        return redirect("/login")
+    dob = request.form.get("date_of_birth", "").strip()
+    gender = request.form.get("gender", "").strip()
+    if gender not in ("Male", "Female"):
+        return "Kripya Male ya Female chunein.", 400
+    photo_name = None
+    uploaded = request.files.get("profile_photo")
+    if uploaded and uploaded.filename:
+        safe_name = secure_filename(uploaded.filename)
+        ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+        if ext not in {"png", "jpg", "jpeg", "gif", "webp"}:
+            return "Profile photo ke liye JPG, PNG, GIF ya WEBP file chunein.", 400
+        photo_name = secure_filename(f"profile_{os.urandom(8).hex()}_{safe_name}")
+        uploaded.save(os.path.join(UPLOAD_FOLDER, photo_name))
+    with db() as con:
+        if photo_name:
+            con.execute("UPDATE users SET profile_photo=?,date_of_birth=?,gender=? WHERE username=?", (photo_name,dob,gender,user))
+        else:
+            con.execute("UPDATE users SET date_of_birth=?,gender=? WHERE username=?", (dob,gender,user))
+    return redirect("/feature/profile")
 
 @app.route("/friend-request", methods=["POST"])
 def friend_request():
