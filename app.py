@@ -5,13 +5,15 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret-key")
-UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), "uploads")
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+DATABASE_PATH = os.path.join(APP_DIR, "social.db")
+UPLOAD_FOLDER = os.path.join(APP_DIR, "uploads")
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mov"}
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024
 
 def db():
-    con = sqlite3.connect("social.db")
+    con = sqlite3.connect(DATABASE_PATH)
     con.row_factory = sqlite3.Row
     return con
 
@@ -485,6 +487,8 @@ a{color:#1877f2;text-decoration:none;font-weight:bold}
     {% endif %}
     <div><h3 style="margin:0 0 7px">{{ user }}</h3><p class="muted" style="margin:0">Mera Social Profile</p></div>
   </div>
+  {% if request.args.get("saved") == "1" %}<p style="color:green;font-weight:bold">Profile successfully save ho gaya!</p>{% endif %}
+  {% if request.args.get("error") == "1" %}<p style="color:#b00020;font-weight:bold">Details save nahi hui. DOB aur Gender dobara check karein.</p>{% endif %}
   <form method="POST" action="/profile-update" enctype="multipart/form-data">
     <label><b>Profile Photo</b></label>
     <input type="file" name="profile_photo" accept="image/png,image/jpeg,image/gif,image/webp">
@@ -559,8 +563,8 @@ def profile_update():
         return redirect("/login")
     dob = request.form.get("date_of_birth", "").strip()
     gender = request.form.get("gender", "").strip()
-    if gender not in ("Male", "Female"):
-        return "Kripya Male ya Female chunein.", 400
+    if not dob or gender not in ("Male", "Female"):
+        return redirect("/feature/profile?error=1")
     photo_name = None
     uploaded = request.files.get("profile_photo")
     if uploaded and uploaded.filename:
@@ -570,12 +574,21 @@ def profile_update():
             return "Profile photo ke liye JPG, PNG, GIF ya WEBP file chunein.", 400
         photo_name = secure_filename(f"profile_{os.urandom(8).hex()}_{safe_name}")
         uploaded.save(os.path.join(UPLOAD_FOLDER, photo_name))
-    with db() as con:
+    try:
+        con = db()
         if photo_name:
-            con.execute("UPDATE users SET profile_photo=?,date_of_birth=?,gender=? WHERE username=?", (photo_name,dob,gender,user))
+            result = con.execute("UPDATE users SET profile_photo=?,date_of_birth=?,gender=? WHERE username=?", (photo_name, dob, gender, user))
         else:
-            con.execute("UPDATE users SET date_of_birth=?,gender=? WHERE username=?", (dob,gender,user))
-    return redirect("/feature/profile")
+            result = con.execute("UPDATE users SET date_of_birth=?,gender=? WHERE username=?", (dob, gender, user))
+        con.commit()
+        updated = result.rowcount
+        con.close()
+        if updated != 1:
+            return "Profile account nahi mila. Dobara login karein.", 400
+    except Exception as exc:
+        app.logger.exception("Profile update failed")
+        return "Profile save nahi hua. Kripya dobara koshish karein.", 500
+    return redirect("/feature/profile?saved=1")
 
 @app.route("/friend-request", methods=["POST"])
 def friend_request():
